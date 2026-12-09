@@ -23,6 +23,7 @@ class RunItem(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     failure: str | None
+    supplement_of: UUID | None = None
 
 
 class RunDetail(RunItem):

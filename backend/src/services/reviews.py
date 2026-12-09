@@ -1,7 +1,7 @@
 from src.database import pool
 from src.enums import RunState, Verdict
 from src.errors import Problem
-from src.models import audit, reviews, runs
+from src.models import audit, reviews, runs, supplements
 
 
 def read(run_id):
@@ -26,6 +26,14 @@ def decide(run_id, actor_id, data):
             raise Problem(409, "run_not_complete", "Review requires a successful run.")
         if data.verdict == Verdict.APPROVE and not run["report"]["handoff"]["eligible"]:
             raise Problem(409, "gate_not_met", "The reported value did not meet the handoff rule.")
+        if run["supplement_of"] is not None:
+            supplement = supplements.find_candidate(conn, run_id)
+            if supplement is not None and supplement["superseded_by"] is not None:
+                raise Problem(409, "supplement_superseded",
+                              "A newer supplement replaced this candidate; review the newer one.")
         review = reviews.create(conn, run_id, actor_id, data)
         audit.record(conn, actor_id, "review.finalized", run_id, {"verdict": data.verdict.value})
+        if run["supplement_of"] is not None:
+            audit.record(conn, actor_id, "supplement.reviewed", run["supplement_of"],
+                         {"candidate_run_id": str(run_id), "verdict": data.verdict.value})
         return review

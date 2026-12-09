@@ -6,11 +6,11 @@ from psycopg.types.json import Jsonb
 SUMMARY = "id, name, checksum, row_count, created_at"
 
 
-def insert(conn, name, checksum, rows, actor_id):
+def insert(conn, name, checksum, rows, actor_id, internal=False):
     created = conn.execute(
-        f"INSERT INTO datasets(id,name,checksum,rows,row_count,created_by) "
-        f"VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(name) DO NOTHING RETURNING {SUMMARY}",
-        (uuid4(), name, checksum, Jsonb(rows), len(rows), actor_id),
+        f"INSERT INTO datasets(id,name,checksum,rows,row_count,created_by,internal) "
+        f"VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(name) DO NOTHING RETURNING {SUMMARY}",
+        (uuid4(), name, checksum, Jsonb(rows), len(rows), actor_id, internal),
     ).fetchone()
     if created:
         return created, True
@@ -23,6 +23,6 @@ def retrieve(conn, dataset_id):
 
 def latest(conn, limit, offset):
     return conn.execute(
-        f"SELECT {SUMMARY} FROM datasets ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+        f"SELECT {SUMMARY} FROM datasets WHERE NOT internal ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
         (limit, offset),
     ).fetchall()

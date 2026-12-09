@@ -13,6 +13,18 @@ from src.principal import require
 router = APIRouter(tags=["Operations"])
 
 
+SUPPLEMENT_RULE = {
+    "endpoint": "/api/runs/{run_id}/supplements",
+    "base_requirement": "the base run must succeed and be approved",
+    "release_immutability": "the original release ID stays readable and unchanged",
+    "candidate_review": "the merged run enters the next review as a separate candidate",
+    "sheet_dispositions": ["carry_forward", "revised"],
+    "reason_codes": ["new_observation", "added_sheet", "removed_from_release",
+                     "portion_changed", "inspection_changed", "prepared_volume_changed"],    "deduplication": "identical content per base and a repeated Idempotency-Key settle once",
+    "supersede": "a newer supplement supersedes the earlier un-reviewed one",
+}
+
+
 @router.get("/healthz")
 def health():
     with pool.connection() as conn:
@@ -30,6 +42,7 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "supplement_rule": SUPPLEMENT_RULE,
     }
 
 

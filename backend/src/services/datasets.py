@@ -7,6 +7,12 @@ from src.errors import Problem
 from src.models import audit, datasets
 
 
+def checksum(rows):
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(),
+    ).hexdigest()
+
+
 def prepare(data):
     try:
         rows = normalize([row.model_dump() for row in data.rows])
@@ -14,10 +20,7 @@ def prepare(data):
         raise Problem(422, "invalid_observations", str(error)) from None
     if len(rows) < MIN_ROWS:
         raise Problem(422, "insufficient_rows", f"This project requires at least {MIN_ROWS} observations.")
-    checksum = hashlib.sha256(
-        json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(),
-    ).hexdigest()
-    return rows, checksum
+    return rows, checksum(rows)
 
 
 def ingest(data, actor_id):

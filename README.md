@@ -15,11 +15,13 @@
 │   │   ├── domain/            丝印版退版耗液量的输入约束、算法和样本生成逻辑
 │   │   │   ├── contract.py    定义观测字段、取值范围和计算参数
 │   │   │   ├── algorithm.py   实现袋装样条回归
+│   │   │   ├── supplement.py  合并回单并逐张判定沿用或改判
 │   │   │   └── fixture.py     生成演示用的合成观测数据
 │   │   ├── models/            读写 PostgreSQL 中的用户、数据集、任务和审计记录
-│   │   ├── routes/            提供登录、数据集导入、任务查询和结果审核接口
-│   │   ├── schemas/           校验数据集和计算任务的请求字段
-│   │   └── services/          处理数据导入、执行计算，并导出审核通过的结果
+│   │   ├── routes/            提供登录、数据集导入、任务查询、增补复核和结果审核接口
+│   │   ├── schemas/           校验数据集、计算任务和增补请求字段
+│   │   └── services/          处理数据导入、执行计算、增补复核并导出审核通过的结果
+│   ├── tests/                 增补合并与逐张判定的单元测试
 │   ├── Dockerfile             构建 API 和后台进程共用的镜像
 │   └── requirements.txt       后端 Python 依赖
 ├── gateway/                   Nginx 入口配置，将 HTTP 请求转发至后端 API
@@ -54,6 +56,7 @@ curl --fail http://127.0.0.1:18283/api/workflow
 5. 审核员检查 袋装样条回归 指标 `holdout_strip_mae`。门槛为 ≤ 24，低质量输出只能拒绝。
 6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。
 7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。
+8. 退版房补来回单后按「增补复核」一节提交，原发布照旧可用，候选进下一次审核。
 
 登录请求样例
 
@@ -71,6 +74,35 @@ curl --fail http://127.0.0.1:18283/api/auth/login \
 参数 `mode=all|routine|review` 用于筛选，`limit` 和 `offset` 用于分页。
 按 `bath_action` 返回分组数量和复核数，可把 `group_totals` 中的键传给 `group` 取得组内分页。各组同时汇总 `predicted_strip_ml`。
 响应包含原始观测批次 SHA-256，便于下游追踪。
+
+## 增补复核（退版回单）
+
+退版房补来回单后，**原发布永远不改**：原 `GET /api/runs/{id}/release` 按原运行号继续可回读，审核记录也不变。增补只做三件事，并在同一事务里完成：
+
+1. 校验回单。回单必须是 `observed=1` 的实测行，且编号来自原批次的待处置网版（已观测行不得被覆盖）。写入合并批次后，回单行即成为模型可用的历史实耗。
+2. 生成一条候选运行，并入**下一次** `PUT /api/runs/{candidate}/review`。候选未通过前不可发布（`409 release_not_approved`）。
+3. 立即生成逐张结论，提交后即可回读，不等待后台重算。
+
+```bash
+POST /api/runs/{base_run_id}/supplements      # 提交回单，202；支持 Idempotency-Key
+GET  /api/runs/{base_run_id}/supplements      # 该原发布下的增补历史
+GET  /api/supplements/{supplement_id}         # 完整逐张结论
+GET  /api/supplements/{supplement_id}/sheets?disposition=carry_forward|revised&limit=&offset=
+```
+
+逐张结论覆盖原发布中每张网版：
+
+| 字段 | 含义 |
+|---|---|
+| `disposition` | `carry_forward`（沿用旧单）或 `revised`（按新证据改判） |
+| `reasons` | `new_observation`（回单实测替代模型估计）、`portion_changed`（分槽方式变）、`inspection_changed`（复核标记变）、`prepared_volume_changed`（备液量变）；批次里出现新编号时为 `added_sheet` |
+| `base` / `candidate` / `delta` | 旧判、新判与三字段差值 |
+| `measured_strip_ml` | 回单实测值；有实测的网版退出候选估算清单，不再重复预测 |
+| `statement` | 一句可直接交接的中文说明 |
+
+判定规则：分槽方式、复核标记或备液量任一变化即为 `revised`，其余为 `carry_forward`。回单实测覆盖的网版一律记为 `new_observation`（该网版不再出现在候选发布清单）。回单编号必须是原发布批次里的待处置网版；编号不存在或已被观测的会被拒绝（`422 invalid_returns`）。这样回单只补实耗、不改写原批次血缘。
+
+并发与重试：同一 base 上的相同内容（含参数）只落一条增补和一条候选运行；同一 `Idempotency-Key` 重试返回同一结果。不同内容的后续提交会取代尚未审核的在途增补（`superseded`），已审核结果不会再被这次取代改判。已被取代的旧请求或旧内容再次提交会返回 `409 supplement_superseded` 并指出取代它的增补 ID，不会另起第二条有效结论。要接着已发布的候选继续增补时，以该候选运行号为新 base；对已被取代的旧 base 提交会返回 `409 base_superseded`，被取代的候选也会被拒绝审核（`409 supplement_superseded`）。
 
 ## 观测与算法
 

@@ -19,6 +19,8 @@ def process_one():
     report = None
     failure = None
     try:
+        if dataset is None or dataset["rows"] is None:
+            raise ValueError("The observation batch is no longer available.")
         parameters = Parameters.model_validate(job["parameters"])
         result = algorithm.evaluate(dataset["rows"], parameters)
         records = result["records"]
@@ -44,4 +46,7 @@ def process_one():
         saved = runs.finish(conn, job["id"], job["claim_token"], report, failure)
         if saved:
             audit.record(conn, job["created_by"], "run.failed" if failure else "run.succeeded", job["id"], {"attempt": job["attempts"]})
+            if job["supplement_of"] is not None and not failure:
+                audit.record(conn, job["created_by"], "run.candidate_ready", job["id"],
+                             {"base_run_id": str(job["supplement_of"])})
     return True
